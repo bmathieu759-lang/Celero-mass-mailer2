@@ -88,17 +88,20 @@ app.post('/api/recipients/parse', upload.single('file'), (req, res) => {
 app.post('/api/send', requireLogin, upload.array('attachments', 5), async (req, res) => {
   try {
     const { subjectPrefix, subjectSuffix, body, cc, bcc, testEmail, testOnly, recipientIndexes } = req.body;
+    // Multipart form values arrive as strings: the string 'false' is truthy in JavaScript.
+    // Parse explicitly so campaign sends are never mistaken for test sends.
+    const isTest = String(testOnly).toLowerCase() === 'true';
     if (!body || !subjectPrefix) return res.status(400).json({ error: 'Enter a subject opening and email body.' });
     const all = req.session.recipients || [];
     const indexes = Array.isArray(recipientIndexes) ? recipientIndexes : (recipientIndexes ? [recipientIndexes] : []);
     const selected = (indexes.length ? indexes.map(i => all[Number(i)]).filter(Boolean) : all).filter(r => r.valid);
-    if (!selected.length && !testOnly) return res.status(400).json({ error: 'No valid recipients are selected. Upload an Excel file first.' });
+    if (!selected.length && !isTest) return res.status(400).json({ error: 'No valid recipients are selected. Upload an Excel file first.' });
     const accessToken = await getToken(req);
     const attachments = (req.files || []).map(f => ({ '@odata.type': '#microsoft.graph.fileAttachment', name: f.originalname, contentType: f.mimetype || 'application/octet-stream', contentBytes: f.buffer.toString('base64') }));
     const substitute = (text, r) => String(text || '').replaceAll('{NAME}', r.name).replaceAll('{TRACKING_NUMBER}', r.trackingNumber).replaceAll('{SHIPPER_NAME}', r.shipperName);
     const addresses = value => String(value || '').split(/[;,\n]/).map(x => x.trim()).filter(Boolean).map(address => ({ emailAddress: { address } }));
-    const targets = testOnly ? [{ name: 'Test recipient', trackingNumber: 'TEST', shipperName: 'TEST', email: testEmail }] : selected;
-    if (testOnly && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(testEmail || '')) return res.status(400).json({ error: 'Enter a valid test email address.' });
+    const targets = isTest ? [{ name: 'Test recipient', trackingNumber: 'TEST', shipperName: 'TEST', email: testEmail }] : selected;
+    if (isTest && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(testEmail || '')) return res.status(400).json({ error: 'Enter a valid test email address.' });
     const results = [];
     for (const r of targets) {
       const subject = `${substitute(subjectPrefix, r)} – ${r.name} – AWB: ${r.trackingNumber} – Shipper: ${r.shipperName}`;
